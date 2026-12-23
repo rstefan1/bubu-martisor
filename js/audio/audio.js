@@ -6,8 +6,12 @@
  * memory. Browsers allow sound only after the child has touched the page;
  * until then every call here simply does nothing.
  *
- *   effects ─────────┬→ out (the mute switch) → limiter → speakers
- *   music → its bus ─┘
+ *   effects ───────────────┬→ out (the mute switch) → limiter → speakers
+ *   song → its bus → duck ─┘
+ *
+ * Only one thing leads at a time. The notes of the effects always belong to
+ * the chord the music is on, and the music steps back while they ring. In a
+ * flight the song leaves its tune out: there the beads play it.
  */
 
 import { read, write } from '../game/save.js';
@@ -18,8 +22,13 @@ const VOLUME = 0.8;
 const AHEAD = 0.9;
 const EVERY = 300;
 
-/** The notes of the beads caught in a row: each is a step higher on a gentle scale. */
-const LADDER = ['C5', 'D5', 'E5', 'G5', 'A5', 'C6', 'D6', 'E6', 'G6', 'A6'];
+/** The notes of the beads caught in a row climb up the chord and down again. */
+const CLIMB = [0, 1, 2, 3, 4, 5, 4, 3, 2, 1];
+/** How far the music steps back for an effect with notes: [share left, seconds]. */
+const DUCK = { bead: [0.3, 0.7], pop: [0.3, 0.8], gold: [0.25, 0.9], twist: [0.2, 1.2], win: [0.08, 2.1] };
+
+const third = minor => 2 ** ((minor ? 3 : 4) / 12);
+const FIFTH = 2 ** (7 / 12);
 
 export class AudioEngine {
   constructor() {
@@ -27,6 +36,11 @@ export class AudioEngine {
     this.muted = read('muted', false);
     this.song = null;
     this.songLevel = 0;
+    /** Does the song play its tune, or only the accompaniment? */
+    this.lead = true;
+    /** @private the last bars written: when each begins and its chord */
+    this.bars = [];
+    this.lastNotes = -9;
     /** When each effect last played, so a crowd of them never piles up. */
     this.lastPlayed = {};
     const unlock = () => this.unlock();
@@ -60,11 +74,20 @@ export class AudioEngine {
       limiter.release.value = 0.2;
       this.out.connect(limiter);
       limiter.connect(ctx.destination);
-      this.musicBus = ctx.createGain();
-      this.musicBus.gain.value = this.songLevel;
-      this.musicBus.connect(this.out);
+      this.duck = ctx.createGain();
+      this.duck.connect(this.out);
+      this.newBus();
     }
     if (this.ctx.state !== 'running' && !this.muted && !document.hidden) this.ctx.resume();
+  }
+
+  /** @private Each song has a bus of its own, so the one before can fade while the next begins. */
+  newBus() {
+    const { ctx } = this;
+    if (this.musicBus) this.musicBus.gain.setTargetAtTime(0, ctx.currentTime, 0.08);
+    this.musicBus = ctx.createGain();
+    this.musicBus.gain.value = this.songLevel;
+    this.musicBus.connect(this.duck);
   }
 
   /** @param {boolean} muted */
@@ -82,13 +105,19 @@ export class AudioEngine {
    * Changes the music (null: silence). The same song just goes on.
    * @param {typeof import('./songs.js').CORD_WALTZ | null} song
    * @param {number} [level]
+   * @param {boolean} [lead]  false: only the accompaniment, the beads play the tune
    */
-  play(song, level = 0.5) {
+  play(song, level = 0.5, lead = true) {
     this.songLevel = song ? level : 0;
-    if (this.ctx) this.musicBus.gain.setTargetAtTime(this.songLevel, this.ctx.currentTime, 0.5);
-    if (song === this.song) return;
+    this.lead = lead;
+    if (song === this.song) {
+      if (this.ctx) this.musicBus.gain.setTargetAtTime(this.songLevel, this.ctx.currentTime, 0.5);
+      return;
+    }
+    if (this.ctx) this.newBus();
     this.song = song;
     this.at = null;
+    this.bars.length = 0;
   }
 
   /** @private Writes the next second of the song. */
@@ -104,8 +133,8 @@ export class AudioEngine {
       const t = at.tune + Math.random() * 0.014;
       const feel = 0.86 + Math.random() * 0.2;
       // the shepherd's pipe and the music box take turns with the melody
-      if (name && at.turn & 1) pipe(ctx, this.musicBus, freqOf(name), t, beats * beat, 0.13 * feel);
-      else if (name) musicBox(ctx, this.musicBus, freqOf(name), t, beats * beat, 0.2 * feel);
+      if (name && this.lead && at.turn & 1) pipe(ctx, this.musicBus, freqOf(name), t, beats * beat, 0.13 * feel);
+      else if (name && this.lead) musicBox(ctx, this.musicBus, freqOf(name), t, beats * beat, 0.2 * feel);
       at.tune += beats * beat;
       if (++at.i === song.tune.length) {
         at.i = 0;
@@ -116,14 +145,49 @@ export class AudioEngine {
       const [root, minor] = song.bass[at.bar];
       const f = freqOf(root);
       softBass(ctx, this.musicBus, f, at.bass, song.beats * beat, 0.16);
-      // the chord, broken, one soft note a beat
+      this.bars.push({ t: at.bass, f, minor: !!minor });
+      if (this.bars.length > 4) this.bars.shift();
+      // the chord, broken, one soft note a beat; lower where the beads need the room above
+      const octave = this.lead ? 2 : 1;
       for (let i = 1; i < song.beats; i++) {
-        const ratio = i % 2 ? 3 : minor ? 2.4 : 2.5;
+        const ratio = octave * (i % 2 ? FIFTH : third(minor));
         musicBox(ctx, this.musicBus, f * ratio, at.bass + i * beat + Math.random() * 0.012, beat, 0.045);
       }
       at.bass += song.beats * beat;
       at.bar = (at.bar + 1) % song.bass.length;
     }
+  }
+
+  /**
+   * @private The chord at a moment, as its notes from the lowest up: root,
+   * third, fifth, and the same an octave higher.
+   * @param {number} t
+   * @returns {(i: number) => number}  the frequency of note i (0…8)
+   */
+  chordAt(t) {
+    let bar = { f: 261.63, minor: false };   // no music yet: C major
+    for (const b of this.bars) if (b.t <= t + 0.01) bar = b;
+    let root = bar.f;
+    while (root < 390) root *= 2;
+    while (root >= 780) root /= 2;
+    const chord = [1, third(bar.minor), FIFTH];
+    return i => root * chord[i % 3] * 2 ** Math.floor(i / 3);
+  }
+
+  /** @private The next moment on the grid of the music, at most an eighth of a second away. */
+  onTheBeat(now) {
+    const bar = this.bars[0];
+    if (!bar || !this.song) return now;
+    const grid = 15 / this.song.tempo;
+    return bar.t + Math.ceil((now - bar.t) / grid) * grid;
+  }
+
+  /** @private The music steps back for a moment. */
+  stepBack(now, share, seconds) {
+    const { gain } = this.duck;
+    gain.cancelScheduledValues(now);
+    gain.setTargetAtTime(share, now, 0.03);
+    gain.setTargetAtTime(1, now + seconds, 0.35);
   }
 
   /**
@@ -135,20 +199,27 @@ export class AudioEngine {
     if (!this.ready) return;
     const now = this.ctx.currentTime;
     if (now - (this.lastPlayed[name] || -1) < 0.045) return;
+    // the birds keep quiet while something is being played
+    if (name === 'chirp' && now - this.lastNotes < 2.5) return;
     this.lastPlayed[name] = now;
-    EFFECTS[name](this.ctx, this.out, now + 0.005, value);
+    let t = now + 0.005;
+    if (DUCK[name]) {
+      this.lastNotes = now;
+      if (!this.lead) t = this.onTheBeat(t);
+      // without its tune the music may go on under the beads
+      if (this.lead || name === 'win') this.stepBack(now, DUCK[name][0], DUCK[name][1]);
+    }
+    EFFECTS[name](this.ctx, this.out, t, value, this.chordAt(t));
   }
 }
 
-const note = (ctx, out, name, t, level = 0.26, length = 0.45) => musicBox(ctx, out, freqOf(name), t, length, level);
-
 const EFFECTS = {
-  bead: (ctx, out, t, step) => note(ctx, out, LADDER[Math.min(step, LADDER.length - 1)], t, 0.2, 0.3),
-  gold: (ctx, out, t) => ['E6', 'G6', 'C7'].forEach((n, i) => note(ctx, out, n, t + i * 0.07, 0.2)),
+  bead: (ctx, out, t, step, chord) => musicBox(ctx, out, chord(CLIMB[step % CLIMB.length]), t, 0.35, 0.2),
+  gold: (ctx, out, t, step, chord) => [3, 4, 6].forEach((n, i) => musicBox(ctx, out, chord(n), t + i * 0.08, 0.4, 0.16)),
   click: (ctx, out, t) => glide(ctx, out, t, [[0, 620], [0.05, 880]], 0.16),
-  pop: (ctx, out, t, step) => {
-    glide(ctx, out, t, [[0, 380], [0.09, 900]], 0.22);
-    note(ctx, out, LADDER[step % LADDER.length], t + 0.04, 0.24);
+  pop: (ctx, out, t, step, chord) => {
+    glide(ctx, out, t, [[0, 380], [0.09, 900]], 0.14);
+    musicBox(ctx, out, chord(CLIMB[step % CLIMB.length]), t + 0.05, 0.45, 0.24);
   },
   oops: (ctx, out, t) => glide(ctx, out, t, [[0, 520], [0.12, 470], [0.32, 350]], 0.2, 'triangle'),
   snow: (ctx, out, t) => breath(ctx, out, t, 0.16, 2600 + Math.random() * 900, 1900, 0.16, 0.8),
@@ -164,10 +235,9 @@ const EFFECTS = {
     const f = 2700 + Math.random() * 900;
     for (let i = 0; i < 2 + Math.random() * 3; i++) glide(ctx, out, t + i * 0.13, [[0, f], [0.03, f * 1.25], [0.08, f * 0.92]], 0.045);
   },
-  twist: (ctx, out, t) => ['C5', 'E5', 'G5', 'C6', 'E6'].forEach((n, i) => note(ctx, out, n, t + i * 0.09, 0.2)),
-  star: (ctx, out, t, step) => note(ctx, out, ['G5', 'B5', 'D6'][step], t, 0.3, 0.8),
-  win: (ctx, out, t) => {
-    ['C5', 'E5', 'G5', 'C6', 'G5', 'C6', 'E6'].forEach((n, i) => note(ctx, out, n, t + i * 0.12, 0.25, 0.7));
-    softBass(ctx, out, freqOf('C3'), t, 1.4, 0.2);
+  twist: (ctx, out, t, step, chord) => [0, 1, 2, 3, 4].forEach((n, i) => musicBox(ctx, out, chord(n), t + i * 0.09, 0.45, 0.18)),
+  win: (ctx, out, t, step, chord) => {
+    [0, 1, 2, 3, 2, 3, 4].forEach((n, i) => musicBox(ctx, out, chord(n), t + i * 0.12, 0.7, 0.24));
+    softBass(ctx, out, chord(0) / 4, t, 1.4, 0.2);
   },
 };

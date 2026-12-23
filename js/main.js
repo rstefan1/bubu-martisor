@@ -154,7 +154,7 @@ async function begin(from) {
       return flight ? new Flight(game, step) : new MISSIONS[step.id](game, step);
     });
     if (mine !== turn) return;
-    audio.play(step.kind === 'flight' ? OVER_THE_HILLS : chapterOf(i) ? FOREST_SONG : CORD_WALTZ, step.kind === 'flight' ? 0.42 : 0.2);
+    audio.play(step.kind === 'flight' ? OVER_THE_HILLS : chapterOf(i) ? FOREST_SONG : CORD_WALTZ, step.kind === 'flight' ? 0.6 : 0.2, step.kind !== 'flight');
     if (step.id === 'braid') await ui.say({ title: LINES.hello[0], text: [LINES.hello[1]], button: 'Da!', face: 'happy' });
     if (step.id === 'flight-1') await ui.say({ title: LINES.stolen[0], text: [LINES.stolen[1]], button: 'Hai!', face: 'wow' });
     await briefing();
