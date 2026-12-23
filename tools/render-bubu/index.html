@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Renders Bubu's poses</title>
+<body style="margin:0;background:#8fb6d8">
+<script type="module">
+// Renders the plush model of ../bubu-christmas into the poses the game draws
+// as pictures. Run by render.py; opened by hand it shows one pose
+// (?pose=fly-0). The page is served from the folder that holds both games.
+import * as T from '/bubu-christmas/vendor/three.module.min.js';
+import {createBubu} from '/bubu-christmas/shared/bubu.js';
+import {loadMaps, group, ball, line, batch} from '/bubu-christmas/shared/art.js';
+
+const SIZE = 800;
+const renderer = new T.WebGLRenderer({antialias: true, alpha: true, preserveDrawingBuffer: true});
+renderer.setSize(SIZE, SIZE, false);
+renderer.domElement.style.width = '400px';
+document.body.append(renderer.domElement);
+
+const maps = await loadMaps(2, ['plush']);
+const ink = new T.MeshPhongMaterial({color: 0x140d15, shininess: 60, specular: 0x555555});
+const shine = new T.MeshBasicMaterial({color: 0xffffff});
+const blush = new T.MeshBasicMaterial({color: 0xff5f6d, transparent: true, opacity: .55, depthWrite: false});
+
+/** Pearly wings with a red rim, like the thread of a mărțișor. */
+function wings(root, flap) {
+  const film = new T.MeshBasicMaterial({color: 0xfff1f4, transparent: true, opacity: .62, side: T.DoubleSide, depthWrite: false});
+  const rim = new T.MeshBasicMaterial({color: 0xd5203a});
+  const vein = new T.MeshBasicMaterial({color: 0xffffff});
+  for (const s of [-1, 1]) {
+    const hinge = group(root, s * .2, .98, -.3);
+    for (const [length, width, turn] of [[1.02, .36, .30], [.74, .28, -.55]]) {
+      const vane = group(hinge);
+      vane.rotation.y = s * turn;
+      ball(vane, film, s * length * .58, 0, 0, length * .6, .03, width);
+      const points = [];
+      for (let j = 0; j <= 28; j++) {
+        const a = j * Math.PI / 14;
+        points.push([s * length * (.58 + .6 * Math.cos(a)), .01, width * Math.sin(a)]);
+      }
+      line(vane, rim, points, .017, 40);
+      for (const spread of [-.5, 0, .5]) {
+        line(vane, vein, [[0, 0, 0], [s * length * .5, .03, width * spread * .7], [s * length * 1.02, .02, width * spread]], .008);
+      }
+    }
+    hinge.rotation.order = 'YZX';
+    hinge.rotation.y = s * .32;
+    hinge.rotation.z = s * flap;
+  }
+}
+
+const FACE = {turn: -.28, y: .625, z: .537};
+
+/** Replaces the model's bead eyes with an expression. */
+function expression(bubu, mood) {
+  // the eyes are the only dark, untextured mesh of the model
+  const eyes = [];
+  bubu.root.traverse(o => { if (o.isMesh && !o.material.map && o.material.color.getHex() === 0x140d15) eyes.push(o); });
+  const head = group(bubu.body, 0, 0, .365);
+  head.scale.z = .75;
+  const face = group(head, 0, FACE.y, FACE.z);
+  face.rotation.x = FACE.turn;
+  for (const s of [-1, 1]) {
+    ball(face, blush, .285 * s, -.06, .262, .085, .06, .03);
+    if (mood === 'calm') {
+      ball(face, shine, .082 * s - .018, .108, .394, .015, .015, .01);
+      continue;
+    }
+    const x = .088 * s;
+    if (mood === 'happy') line(face, ink, [[x - .055, .07, .378], [x - .03, .108, .392], [x, .122, .396], [x + .03, .108, .392], [x + .055, .07, .378]], .013, 24);
+    if (mood === 'blink') line(face, ink, [[x - .052, .092, .382], [x, .078, .398], [x + .052, .092, .382]], .012, 20);
+    if (mood === 'wow') {
+      ball(face, ink, x, .096, .352, .07, .074, .05);
+      ball(face, shine, x - .022, .124, .4, .02, .02, .01);
+    }
+  }
+  if (mood !== 'calm') eyes.forEach(o => { o.visible = false; });
+}
+
+const FLAPS = [1.16, .92, .6, .34, .56, .88];
+
+/** Every pose: where the camera is, the mood, the wings and the lean of the body. */
+const POSES = {
+  'front': {yaw: -.16, pitch: .1, mood: 'calm'},
+  'blink': {yaw: -.16, pitch: .1, mood: 'blink'},
+  'happy': {yaw: -.16, pitch: .1, mood: 'happy'},
+  'wow': {yaw: -.16, pitch: .1, mood: 'wow'},
+};
+FLAPS.forEach((flap, i) => {
+  POSES['fly-' + i] = {yaw: -.86, pitch: .16, mood: 'calm', flap, lean: -.1, tuck: true};
+  POSES['joy-' + i] = {yaw: -.62, pitch: .12, mood: 'happy', flap, lean: -.1, tuck: true};
+});
+
+function shoot(name) {
+  const pose = POSES[name];
+  const scene = new T.Scene();
+  const bubu = createBubu(scene, maps[0], true);
+  bubu.animate(0, 0, !!pose.tuck);
+  expression(bubu, pose.mood);
+  if (pose.flap !== undefined) wings(bubu.body, pose.flap);
+  bubu.root.rotation.x = pose.lean || 0;
+  scene.add(new T.HemisphereLight(0xfff4ff, 0xffc4cc, 1.95));
+  for (const [x, y, z, k] of [[-2.5, 4, 4, 2.3], [3, 3, -3, 2.2]]) {
+    const key = new T.DirectionalLight(0xffeef0, k);
+    key.position.set(x, y, z);
+    scene.add(key);
+  }
+  // the same frame for every pose, so they can be swapped without a jump
+  const wide = pose.flap !== undefined;
+  const half = wide ? 1.42 : .86;
+  const camera = new T.PerspectiveCamera(2 * Math.atan(half / 9) * 180 / Math.PI, 1, .1, 40);
+  const at = new T.Vector3(0, wide ? .92 : .66, wide ? -.34 : 0);
+  camera.position.set(
+    at.x + 9 * Math.sin(pose.yaw) * Math.cos(pose.pitch),
+    at.y + 9 * Math.sin(pose.pitch),
+    at.z + 9 * Math.cos(pose.yaw) * Math.cos(pose.pitch));
+  camera.lookAt(at);
+  renderer.render(scene, camera);
+  return renderer.domElement.toDataURL('image/png');
+}
+window.poses = Object.keys(POSES);
+window.shoot = shoot;
+shoot(new URLSearchParams(location.search).get('pose') || 'front');
+window.ready = true;
+</script>
+</html>
