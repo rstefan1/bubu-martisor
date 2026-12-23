@@ -84,7 +84,8 @@ A new mission is a class that extends `Scene`, listed in `MISSIONS` in
   while playing. Each hill exists twice, in winter and in spring.
 - A slow device is recognised by its frames: first the background is drawn
   every third frame, then the next scene gets fewer pixels. The choice is
-  remembered for a month.
+  remembered for a month. The first seconds after coming back from another tab
+  do not count.
 - No syntax or feature newer than Safari 12 without a fallback: no `?.`, no
   `??`, no flex `gap`, PNG instead of WebP, touch events where there are no
   Pointer Events.

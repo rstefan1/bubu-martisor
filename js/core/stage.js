@@ -41,6 +41,12 @@ const SAMPLE_FRAMES = 40;
 const SETTLE_FRAMES = 40;
 
 /**
+ * Milliseconds not sampled after the child comes back from another tab: the
+ * browser wakes up the page and its pictures, so any device is slow then.
+ */
+const RETURN_REST = 4000;
+
+/**
  * Screen pixels per stage unit below which what the child must see or touch
  * on the canvas is drawn bigger (see {@link Stage#ui}): laptops and tablets
  * stay above it, phones (about 0.43) fall below it.
@@ -70,6 +76,8 @@ export class Stage extends Emitter {
     this.samples = [];
     /** @private frames still to let pass before sampling */
     this.settle = SETTLE_FRAMES;
+    /** @private nothing is sampled before this time (see {@link RETURN_REST}) */
+    this.restUntil = 0;
     /** The density the next scene should have (see reportWork). */
     this.wanted = MAX_DPR;
     this.offsetX = 0;
@@ -94,6 +102,10 @@ export class Stage extends Emitter {
     // Some mobile browsers report the new size slightly after rotating.
     window.addEventListener('orientationchange', () => setTimeout(onResize, 300));
     if (window.visualViewport) window.visualViewport.addEventListener('resize', onResize);
+    document.addEventListener('visibilitychange', () => {
+      this.samples.length = 0;
+      this.restUntil = performance.now() + RETURN_REST;
+    });
     this.resize();
   }
 
@@ -140,6 +152,7 @@ export class Stage extends Emitter {
    * @param {number} interval  since the frame before
    */
   reportWork(ms, interval) {
+    if (performance.now() < this.restUntil) return;
     if (this.settle > 0) {
       this.settle--;
       return;
