@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ro">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <title>Mărțișorul lui Bubu</title>
+  <meta name="description" content="Zboară cu Bubu pe urma șnurului alb-roșu și adu primăvara. Un joc de 1 Martie pentru copii.">
+  <meta name="theme-color" content="#6f8fd6">
+  <link rel="icon" type="image/png" sizes="96x96" href="assets/favicon.png">
+  <link rel="apple-touch-icon" href="assets/icon.png">
+  <link rel="preload" href="assets/fonts/baloo2-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/baloo2-latin-ext.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="css/game.css">
+</head>
+<body>
+  <canvas id="stage" aria-label="Jocul Mărțișorul lui Bubu"></canvas>
+  <div id="ui"></div>
+  <div id="curtain"><div class="loader"><div class="loader__thread"><i></i></div><p>Se pregătește primăvara…</p></div></div>
+  <noscript><p class="plain">Pentru joc trebuie activat JavaScript în browser.</p></noscript>
+  <script type="module" src="js/main.js"></script>
+  <script nomodule>document.getElementById('curtain').innerHTML = '<p class="plain">Browserul este prea vechi pentru acest joc. Încearcă pe alt telefon sau calculator.</p>';</script>
+</body>
+</html>
